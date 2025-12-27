@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useParams } from 'next/navigation';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
 // Mock data for stock details
@@ -114,17 +115,17 @@ const defaultStockData = {
   news: []
 };
 
-export default function StockDetailsPage({ params }: { params: { symbol: string } }) {
-  const { symbol } = params;
+export default function StockDetailsPage() {
+  const params = useParams();
+  const symbol = params.symbol as string;
   const [timeRange, setTimeRange] = useState('1Y');
-  const [stockData, setStockData] = useState(mockStockData[symbol] || defaultStockData);
+  const [stockData, setStockData] = useState(mockStockData[symbol as keyof typeof mockStockData] || defaultStockData);
   const [isInWatchlist, setIsInWatchlist] = useState(false);
 
   // In a real app, this would fetch data from an API
   useEffect(() => {
     // Simulate API call
-    setStockData(mockStockData[symbol] || defaultStockData);
-    
+    setStockData(mockStockData[symbol as keyof typeof mockStockData] || defaultStockData);    
     // Check if stock is in watchlist (would use real auth/DB in production)
     setIsInWatchlist(localStorage.getItem(`watchlist-${symbol}`) === 'true');
   }, [symbol]);
