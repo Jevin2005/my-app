@@ -2,6 +2,16 @@ import mongoose from 'mongoose';
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/stock-tracker-hub';
 
+// Define the type for the cached mongoose connection
+interface MongooseCache {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
+}
+
+declare global {
+  var mongoose: MongooseCache | undefined;
+}
+
 // Global variable to cache the connection
 let cached = global.mongoose;
 
@@ -10,6 +20,10 @@ if (!cached) {
 }
 
 async function connectToDatabase() {
+  if (!cached) {
+     cached = global.mongoose = { conn: null, promise: null };
+  }
+  
   if (cached.conn) {
     return cached.conn;
   }

@@ -51,10 +51,11 @@ export default function StocksPage() {
     
     // Apply sorting
     filteredStocks.sort((a, b) => {
-      if (a[sortConfig.key] < b[sortConfig.key]) {
+      const key = sortConfig.key as keyof typeof a;
+      if (a[key] < b[key]) {
         return sortConfig.direction === 'asc' ? -1 : 1;
       }
-      if (a[sortConfig.key] > b[sortConfig.key]) {
+      if (a[key] > b[key]) {
         return sortConfig.direction === 'asc' ? 1 : -1;
       }
       return 0;
@@ -64,7 +65,7 @@ export default function StocksPage() {
   }, [searchQuery, sortConfig, filter]);
 
   // Request sort
-  const requestSort = (key) => {
+  const requestSort = (key: string) => {
     let direction = 'asc';
     if (sortConfig.key === key && sortConfig.direction === 'asc') {
       direction = 'desc';
@@ -79,7 +80,7 @@ export default function StocksPage() {
   const totalPages = Math.ceil(stocks.length / stocksPerPage);
 
   // Change page
-  const paginate = (pageNumber) => setCurrentPage(pageNumber);
+  const paginate = (pageNumber: number) => setCurrentPage(pageNumber);
 
   return (
     <div className="bg-gray-50 dark:bg-gray-900 min-h-screen py-8">
