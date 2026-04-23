@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { StockDetails } from '@/lib/services/stock-api/types';
 import { getStockDetails } from '@/app/actions/stock';
+import { useStockWebSocket } from '@/hooks/useStockWebSocket';
 
 interface StockDetailsClientProps {
   symbol: string;
@@ -14,8 +15,39 @@ export default function StockDetailsClient({ symbol, initialData }: StockDetails
   const [timeRange, setTimeRange] = useState('1Y');
   const [stockData, setStockData] = useState<StockDetails | null>(initialData);
   const [isLoading, setIsLoading] = useState(!initialData);
-  const [error, setError] = useState<string | null>(initialData ? null : 'Failed to load data');
+  const [error, setError] = useState<string | null>(null);
   const [isInWatchlist, setIsInWatchlist] = useState(false);
+
+  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  
+  // WebSocket integration
+  const { price: livePrice, lastUpdated: liveLastUpdated, isConnected } = useStockWebSocket(symbol);
+
+  // Update stockData when live data comes in
+  useEffect(() => {
+    if (livePrice !== null && stockData) {
+      setStockData(prev => {
+        if (!prev) return null;
+        // Calculate new change
+        const previousClose = prev.quote.prevClose || prev.quote.open || livePrice; // Fallback
+        const change = livePrice - previousClose;
+        const changePercent = previousClose !== 0 ? (change / previousClose) * 100 : 0;
+
+        return {
+          ...prev,
+          quote: {
+            ...prev.quote,
+            price: livePrice,
+            change: change,
+            changePercent: changePercent,
+          }
+        };
+      });
+      if (liveLastUpdated) {
+        setLastUpdated(liveLastUpdated);
+      }
+    }
+  }, [livePrice, liveLastUpdated]);
 
   useEffect(() => {
     // If we didn't get initial data, try fetching client-side
@@ -25,6 +57,7 @@ export default function StockDetailsClient({ symbol, initialData }: StockDetails
         const result = await getStockDetails(symbol);
         if (result.success && result.data) {
           setStockData(result.data);
+          setLastUpdated(new Date());
         } else {
           setError(result.error || 'Failed to fetch data');
         }
@@ -34,17 +67,21 @@ export default function StockDetailsClient({ symbol, initialData }: StockDetails
     }
   }, [symbol, stockData, error]);
 
-  // Polling for real-time updates (every 60 seconds)
+  // Polling for real-time updates (every 10 seconds to match cache TTL)
+  // Disable polling if WebSocket is connected to save API calls
   useEffect(() => {
+    if (isConnected) return;
+
     const intervalId = setInterval(async () => {
       const result = await getStockDetails(symbol);
       if (result.success && result.data) {
         setStockData(result.data);
+        setLastUpdated(new Date());
       }
-    }, 60000);
+    }, 10000);
 
     return () => clearInterval(intervalId);
-  }, [symbol]);
+  }, [symbol, isConnected]);
 
   useEffect(() => {
     // Check if stock is in watchlist (would use real auth/DB in production)
@@ -63,7 +100,7 @@ export default function StockDetailsClient({ symbol, initialData }: StockDetails
   if (isLoading) {
     return (
       <div className="flex justify-center items-center min-h-screen bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
+        <div role="status" className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
       </div>
     );
   }
@@ -94,6 +131,10 @@ export default function StockDetailsClient({ symbol, initialData }: StockDetails
             <div>
               <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{stockData.name} ({stockData.symbol})</h1>
               <p className="text-gray-500 dark:text-gray-400">{stockData.industry}</p>
+              <p className="text-xs text-gray-400 mt-1 flex items-center">
+                <span className={`w-2 h-2 rounded-full mr-2 ${isConnected ? 'bg-green-500 animate-pulse' : 'bg-yellow-500'}`}></span>
+                {isConnected ? 'Live Real-time Data' : `Last updated: ${lastUpdated.toLocaleTimeString()}`}
+              </p>
             </div>
             <div className="mt-4 md:mt-0">
               <button

@@ -111,6 +111,8 @@ export class MockProvider implements IStockProvider {
       timestamp: new Date(),
       high: data.high52,
       low: data.low52,
+      open: data.price, // Mock open
+      prevClose: data.price - data.change, // Mock prevClose
     };
   }
 

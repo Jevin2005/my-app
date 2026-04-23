@@ -26,7 +26,11 @@ export class AlphaVantageProvider implements IStockProvider {
         }
         if (response.data['Note']) {
            // API limit reached
-           throw new Error('API limit reached');
+           throw new Error('API limit reached: ' + response.data['Note']);
+        }
+        if (response.data['Information']) {
+           // Rate limit or other info
+           throw new Error('API Info: ' + response.data['Information']);
         }
 
         return response.data;
@@ -45,7 +49,7 @@ export class AlphaVantageProvider implements IStockProvider {
     });
 
     const quote = data['Global Quote'];
-    if (!quote) throw new Error('Quote not found');
+    if (!quote || Object.keys(quote).length === 0) throw new Error('Quote not found');
 
     return {
       symbol: quote['01. symbol'],
@@ -53,7 +57,7 @@ export class AlphaVantageProvider implements IStockProvider {
       change: parseFloat(quote['09. change']),
       changePercent: parseFloat(quote['10. change percent'].replace('%', '')),
       volume: parseInt(quote['06. volume']),
-      timestamp: new Date(), // Alpha Vantage date is just "latest trading day", might want to parse it
+      timestamp: new Date(), // Alpha Vantage date is just "latest trading day" (YYYY-MM-DD), so we use current time for "fetch time"
       high: parseFloat(quote['03. high']),
       low: parseFloat(quote['04. low']),
       open: parseFloat(quote['02. open']),
@@ -67,6 +71,8 @@ export class AlphaVantageProvider implements IStockProvider {
       symbol: symbol,
     });
 
+    if (Object.keys(data).length === 0) throw new Error('Profile not found');
+
     return {
       symbol: data.Symbol,
       name: data.Name,
@@ -79,7 +85,7 @@ export class AlphaVantageProvider implements IStockProvider {
       website: 'N/A', // Not always provided
       ceo: 'N/A', // Not always provided
       headquarters: data.Address,
-      marketCap: data.MarketCapitalization,
+      marketCap: parseFloat(data.MarketCapitalization),
       peRatio: parseFloat(data.PERatio),
       dividendYield: parseFloat(data.DividendYield),
       founded: 'N/A',
@@ -88,78 +94,68 @@ export class AlphaVantageProvider implements IStockProvider {
 
   async getHistoricalData(symbol: string, range: string = '1Y'): Promise<HistoricalDataPoint[]> {
     // Ideally map range to outputsize/interval
+    // For free tier, we are limited. TIME_SERIES_DAILY is standard.
     const data = await this.fetchWithRetry({
       function: 'TIME_SERIES_DAILY',
       symbol: symbol,
-      outputsize: 'compact', // 'full' for up to 20 years, 'compact' for 100 data points
+      outputsize: 'compact', // 'full' for up to 20 years, 'compact' for 100 data points (approx 5 months)
     });
 
     const timeSeries = data['Time Series (Daily)'];
     if (!timeSeries) return [];
 
     return Object.entries(timeSeries).map(([date, values]: [string, any]) => ({
-      date,
+      date: date,
       price: parseFloat(values['4. close']),
-      volume: parseInt(values['5. volume']),
-    })).slice(0, 30).reverse(); // Just take last 30 for now
+      volume: parseInt(values['5. volume'])
+    })).reverse();
   }
 
   async getNews(symbol: string): Promise<StockNews[]> {
-    const data = await this.fetchWithRetry({
-      function: 'NEWS_SENTIMENT',
-      tickers: symbol,
-      limit: '5',
-    });
+      const data = await this.fetchWithRetry({
+          function: 'NEWS_SENTIMENT',
+          tickers: symbol,
+          limit: '5'
+      });
 
-    if (!data.feed) return [];
+      if (!data.feed) return [];
 
-    return data.feed.map((item: any) => ({
-      id: item.url, // Use URL as ID
-      title: item.title,
-      url: item.url,
-      source: item.source,
-      publishedAt: item.time_published,
-      summary: item.summary,
-    }));
+      return data.feed.map((item: any) => ({
+          id: item.url, // Use URL as ID
+          title: item.title,
+          url: item.url,
+          source: item.source,
+          publishedAt: this.parseAlphaVantageDate(item.time_published),
+          summary: item.summary
+      }));
   }
 
   async getStockDetails(symbol: string): Promise<StockDetails> {
-    // Parallel fetch, but be careful with rate limits (Alpha Vantage free is 5 req/min)
-    // So we might need to chain them or use Promise.allSettled and handle failures
-    // For free tier, we definitely will hit limits if we do 4 calls at once.
-    // For now, let's just do Quote + Profile which is 2 calls.
-    
-    try {
-        const [quote, profile] = await Promise.all([
-            this.getQuote(symbol),
-            this.getProfile(symbol)
-        ]);
-        
-        // Try to get history if we can, else empty
-        let history: HistoricalDataPoint[] = [];
-        try {
-             history = await this.getHistoricalData(symbol);
-        } catch (e) {
-            console.warn('Failed to fetch history', e);
-        }
+      const [quote, profile, historicalData, news] = await Promise.all([
+          this.getQuote(symbol),
+          this.getProfile(symbol),
+          this.getHistoricalData(symbol),
+          this.getNews(symbol)
+      ]);
 
-        // Try to get news if we can
-        let news: StockNews[] = [];
-        try {
-            news = await this.getNews(symbol);
-        } catch (e) {
-            console.warn('Failed to fetch news', e);
-        }
+      return {
+          ...profile,
+          symbol,
+          quote,
+          historicalData,
+          news
+      };
+  }
 
-        return {
-            ...profile,
-            quote,
-            historicalData: history,
-            news
-        };
-    } catch (error) {
-        console.error("AlphaVantage Error", error);
-        throw error;
-    }
+  private parseAlphaVantageDate(dateString: string): string {
+      // Format: "20230101T123000"
+      if (!dateString || dateString.length < 15) return new Date().toISOString();
+      const year = dateString.substring(0, 4);
+      const month = dateString.substring(4, 6);
+      const day = dateString.substring(6, 8);
+      const hour = dateString.substring(9, 11);
+      const minute = dateString.substring(11, 13);
+      const second = dateString.substring(13, 15);
+      return `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
   }
 }

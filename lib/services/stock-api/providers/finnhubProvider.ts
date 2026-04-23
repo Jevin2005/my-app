@@ -1,4 +1,3 @@
-import * as finnhub from 'finnhub';
 import { IStockProvider, StockDetails, StockQuote, StockProfile, HistoricalDataPoint, StockNews } from '../types';
 
 export class FinnhubProvider implements IStockProvider {
@@ -6,9 +5,22 @@ export class FinnhubProvider implements IStockProvider {
   private client: any;
 
   constructor(apiKey: string) {
-    const api_key = new finnhub.ApiClient();
-    api_key.authentications['api_key'].apiKey = apiKey;
-    this.client = new finnhub.DefaultApi(api_key);
+    // Finnhub client initialization with handling for different environments
+    try {
+      const finnhub = require('finnhub');
+      const api_key = new finnhub.ApiClient();
+      api_key.authentications['api_key'].apiKey = apiKey;
+      this.client = new finnhub.DefaultApi(api_key);
+    } catch (error) {
+        console.warn('Finnhub provider initialization warning, trying fallback:', error);
+        // Minimal fallback for client if constructor fails (should not happen in standard node env)
+        this.client = {
+            quote: (symbol: string, cb: Function) => cb(new Error('Finnhub client failed to init'), null, null),
+            companyProfile2: (params: any, cb: Function) => cb(new Error('Finnhub client failed to init'), null, null),
+            stockCandles: (symbol: string, res: string, from: any, to: any, cb: Function) => cb(new Error('Finnhub client failed to init'), null, null),
+            companyNews: (symbol: string, from: string, to: string, cb: Function) => cb(new Error('Finnhub client failed to init'), null, null)
+        };
+      }
   }
 
   // Helper to wrap callback-based Finnhub API in Promise
@@ -27,12 +39,17 @@ export class FinnhubProvider implements IStockProvider {
   async getQuote(symbol: string): Promise<StockQuote> {
     const quote: any = await this.promisify(this.client.quote, symbol);
     
+    // Check if quote is valid (Finnhub returns 0s for invalid symbols sometimes)
+    if (quote.c === 0 && quote.d === 0 && quote.dp === 0) {
+       throw new Error('Invalid quote data from Finnhub');
+    }
+
     return {
       symbol,
       price: quote.c,
       change: quote.d,
       changePercent: quote.dp,
-      volume: 0, // Finnhub basic quote doesn't return volume usually
+      volume: 0, // Finnhub basic quote doesn't return volume
       timestamp: new Date(quote.t * 1000),
       high: quote.h,
       low: quote.l,
@@ -44,10 +61,14 @@ export class FinnhubProvider implements IStockProvider {
   async getProfile(symbol: string): Promise<StockProfile> {
     const profile: any = await this.promisify(this.client.companyProfile2, { symbol });
     
+    if (!profile || Object.keys(profile).length === 0) {
+        throw new Error('Profile not found');
+    }
+
     return {
       symbol,
       name: profile.name,
-      description: 'Finnhub does not provide description in free tier easily',
+      description: 'Finnhub does not provide detailed description in free tier',
       exchange: profile.exchange,
       currency: profile.currency,
       industry: profile.finnhubIndustry,
@@ -55,7 +76,7 @@ export class FinnhubProvider implements IStockProvider {
       headquarters: profile.country,
       marketCap: profile.marketCapitalization,
       founded: 'N/A',
-      logo: profile.logo // Extra field
+      logo: profile.logo
     } as any;
   }
 
@@ -67,6 +88,8 @@ export class FinnhubProvider implements IStockProvider {
         case '1M': from = now - 2592000; break;
         case '3M': from = now - 7776000; break;
         case '6M': from = now - 15552000; break;
+        case '1Y': from = now - 31536000; break;
+        default: from = now - 31536000;
     }
 
     // Resolution: D for daily
@@ -98,23 +121,19 @@ export class FinnhubProvider implements IStockProvider {
   }
 
   async getStockDetails(symbol: string): Promise<StockDetails> {
-    try {
-        const [quote, profile, history, news] = await Promise.all([
-            this.getQuote(symbol),
-            this.getProfile(symbol),
-            this.getHistoricalData(symbol),
-            this.getNews(symbol)
-        ]);
+      const [quote, profile, historicalData, news] = await Promise.all([
+          this.getQuote(symbol),
+          this.getProfile(symbol),
+          this.getHistoricalData(symbol),
+          this.getNews(symbol)
+      ]);
 
-        return {
-            ...profile,
-            quote,
-            historicalData: history,
-            news
-        };
-    } catch (error) {
-        console.error("Finnhub Error", error);
-        throw error;
-    }
+      return {
+          ...profile,
+          symbol,
+          quote,
+          historicalData,
+          news
+      };
   }
 }
